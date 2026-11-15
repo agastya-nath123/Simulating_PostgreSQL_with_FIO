@@ -1,0 +1,48 @@
+== date ==
+Sat Nov 14 17:16:59 UTC 2026
+== fio ==
+fio-3.36
+== kernel ==
+Linux stu17_sys1 6.8.0-136-generic #136-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 21:53:05 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+== os ==
+PRETTY_NAME="Ubuntu 24.04.4 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.4 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+== cpu ==
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           40 bits physical, 57 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  120
+On-line CPU(s) list:                     0-119
+Vendor ID:                               GenuineIntel
+Model name:                              Intel Xeon Processor (Icelake)
+CPU family:                              6
+Model:                                   134
+Thread(s) per core:                      1
+Core(s) per socket:                      1
+Socket(s):                               120
+Stepping:                                0
+BogoMIPS:                                5199.99
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault pti ssbd ibrs ibpb fsgsbase bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 wbnoinvd arat avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+L1d cache:                               3.8 MiB (120 instances)
+L1i cache:                               3.8 MiB (120 instances)
+== memory ==
+               total        used        free      shared  buff/cache   available
+Mem:           125Gi        30Gi        26Gi       402Mi        69Gi        94Gi
+Swap:             0B          0B          0B
+== filesystem ==
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda4      ext4  247G  237G   11G  96% /home/student

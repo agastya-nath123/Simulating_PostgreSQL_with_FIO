@@ -1,0 +1,420 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+\setlist{itemsep=0.2em, topsep=0.3em}
+\renewcommand{\arraystretch}{1.15}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{gray},
+  backgroundcolor=\color{gray!8},
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ---------------------------------------------------------------
+% Fill in your details here
+\newcommand{\studentname}{Agastya Nath}
+\newcommand{\rollnumber}{12340140}
+% ---------------------------------------------------------------
+
+\begin{document}
+
+\begin{center}
+  {\Large\bfseries Lab 10: Simulating PostgreSQL Storage Workloads with FIO}\\[0.6em]
+  {\large CSL559: System Design}\\[0.8em]
+  \textbf{Name:} \studentname \qquad \textbf{Roll number:} \rollnumber
+\end{center}
+
+\vspace{0.5em}
+\hrule
+\vspace{0.5em}
+
+% ===============================================================
+\section{Database choice and expected workload}
+
+The database studied is PostgreSQL 16, the version packaged with Ubuntu 24.04.
+It was not installed on the test machine; it is the reference design the FIO
+workloads approximate.
+
+PostgreSQL was chosen because its storage behaviour is well documented and maps
+cleanly onto FIO parameters. It stores tables and indexes in fixed 8~KiB pages,
+records every change in a sequential write-ahead log (WAL), and relies on the
+operating system page cache in addition to its own \code{shared\_buffers}.
+
+The assumed use case is an OLTP application, such as an order or booking system,
+with occasional reporting queries.
+
+\begin{itemize}
+  \item \textbf{Reads and writes:} about 70\% reads in normal operation, shifting
+        to about 30\% reads during bulk updates and checkpoints.
+  \item \textbf{Access pattern:} mostly random, from B-tree index lookups and heap
+        page fetches. Reporting queries and backups are sequential.
+  \item \textbf{Request size:} 8~KiB pages. Sequential scans reach the disk as
+        larger requests because kernel readahead merges adjacent pages.
+\end{itemize}
+
+% ===============================================================
+\section{Mapping PostgreSQL to FIO profiles}
+
+Each required case approximates one storage pattern that PostgreSQL produces.
+Every case was run at queue depths 1, 8 and 32.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Case} & \textbf{FIO settings} & \textbf{PostgreSQL behaviour approximated} \\
+\midrule
+A & \code{rw=randread}, \code{bs=4k}, 100\% read &
+    Index point lookups (\code{SELECT ... WHERE id = ?}) that miss the cache \\
+B & \code{rw=randrw}, \code{bs=4k}, \code{rwmixread=70} &
+    Normal OLTP: page reads plus dirty pages written back by the checkpointer
+    and background writer \\
+C & \code{rw=randrw}, \code{bs=8k}, \code{rwmixread=30} &
+    Update-heavy periods: bulk \code{UPDATE}s and checkpoint flushes, at the
+    real 8~KiB page size \\
+D & \code{rw=read}, \code{bs=256k}, 100\% read &
+    Sequential table scans, reporting queries and \code{pg\_dump} backups \\
+\bottomrule
+\end{tabularx}
+\caption{Mapping of FIO cases to PostgreSQL storage patterns.}
+\end{table}
+
+Queue depth stands in for concurrency. PostgreSQL backends traditionally issue
+synchronous I/O, so real concurrency comes from many client connections. A depth
+of 32 roughly represents 32 backends each waiting on one request.
+
+% ===============================================================
+\section{Test environment and method}
+
+All runs used one KVM virtual machine and one 1~GiB test file, so results are
+comparable with each other but not with a physical disk.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Item} & \textbf{Value} \\
+\midrule
+Machine       & KVM virtual machine, 120 vCPUs (Intel Xeon Icelake), 125~GiB RAM \\
+OS and kernel & Ubuntu 24.04.4 LTS, Linux 6.8.0-136-generic \\
+FIO version   & fio-3.36 \\
+Storage       & virtio disk \code{/dev/vda4}, ext4, 247~GiB, 96\% full \\
+Test file     & \code{\textasciitilde/fio-lab/db-test.bin}, 1~GiB \\
+Date of runs  & 14 November 2026 \\
+\bottomrule
+\end{tabularx}
+\caption{Test environment.}
+\end{table}
+
+Settings held constant across all cases:
+
+\begin{itemize}
+  \item \code{ioengine=libaio} with \code{direct=1}, so the guest page cache does
+        not serve the requests.
+  \item \code{size=1g}, \code{runtime=45}, \code{time\_based=1},
+        \code{ramp\_time=5}, \code{numjobs=1}.
+  \item \code{percentile\_list=50:95:99} to report P95 and P99 completion latency.
+\end{itemize}
+
+Only \code{rw}, \code{bs}, \code{rwmixread} and \code{iodepth} changed between
+cases. Each of the 12 configurations was run 3 times, giving 36 runs. Tables
+report the mean and standard deviation over the 3 runs.
+
+% ===============================================================
+\section{Results}
+
+Random 4~KiB reads reached 33,674 IOPS at queue depth 32, while sequential
+256~KiB reads reached 1,548~MiB/s. In the mixed cases, average write latency was
+two to four times the read latency.
+
+Table~\ref{tab:results} gives the measured values for every case. Latency is
+total latency (\code{lat}) for the average and completion latency (\code{clat})
+for the percentiles.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}cclrrrrr@{}}
+\toprule
+\textbf{Case} & \textbf{QD} & \textbf{Dir.} & \textbf{IOPS (mean $\pm$ sd)} &
+\textbf{BW (MiB/s)} & \textbf{Avg (ms)} & \textbf{P95 (ms)} & \textbf{P99 (ms)} \\
+\midrule
+A & 1  & read  & 608 $\pm$ 121    & 2.4     & 1.68 & 2.22  & 2.78  \\
+A & 8  & read  & 6,287 $\pm$ 974  & 24.6    & 1.29 & 2.13  & 3.07  \\
+A & 32 & read  & 33,674 $\pm$ 194 & 131.5   & 0.95 & 1.67  & 2.68  \\
+\midrule
+B & 1  & read  & 252 $\pm$ 39     & 1.0     & 1.92 & 2.18  & 2.66  \\
+B & 1  & write & 107 $\pm$ 16     & 0.4     & 4.92 & 6.19  & 12.12 \\
+B & 8  & read  & 2,611 $\pm$ 152  & 10.2    & 1.25 & 2.03  & 2.90  \\
+B & 8  & write & 1,118 $\pm$ 65   & 4.4     & 4.22 & 5.91  & 13.87 \\
+B & 32 & read  & 10,368 $\pm$ 673 & 40.5    & 1.12 & 2.06  & 4.86  \\
+B & 32 & write & 4,453 $\pm$ 295  & 17.4    & 4.60 & 8.32  & 22.68 \\
+\midrule
+C & 1  & read  & 71 $\pm$ 8       & 0.6     & 2.46 & 2.40  & 3.14  \\
+C & 1  & write & 166 $\pm$ 17     & 1.3     & 4.99 & 6.26  & 10.77 \\
+C & 8  & read  & 680 $\pm$ 70     & 5.3     & 1.52 & 2.32  & 3.51  \\
+C & 8  & write & 1,575 $\pm$ 161  & 12.3    & 4.45 & 6.37  & 13.52 \\
+C & 32 & read  & 1,861 $\pm$ 255  & 14.5    & 1.53 & 2.69  & 7.09  \\
+C & 32 & write & 4,308 $\pm$ 587  & 33.7    & 6.86 & 15.51 & 32.51 \\
+\midrule
+D & 1  & read  & 364 $\pm$ 22     & 91.0    & 2.75 & 3.83  & 8.89  \\
+D & 8  & read  & 1,971 $\pm$ 108  & 492.7   & 4.06 & 8.57  & 11.82 \\
+D & 32 & read  & 6,192 $\pm$ 135  & 1,548.1 & 5.17 & 11.08 & 16.14 \\
+\bottomrule
+\end{tabular}
+\caption{Measured IOPS, bandwidth and latency for all cases (mean of 3 runs).}
+\label{tab:results}
+\end{table}
+
+Table~\ref{tab:scaling} shows how total IOPS (reads plus writes) scale with queue
+depth, relative to depth 1.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Total IOPS}} & \multicolumn{2}{c}{\textbf{Speed-up vs QD 1}} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-6}
+\textbf{Case} & \textbf{QD 1} & \textbf{QD 8} & \textbf{QD 32} & \textbf{QD 8} & \textbf{QD 32} \\
+\midrule
+A: random read     & 608 & 6,287 & 33,674 & 10.3$\times$ & 55.4$\times$ \\
+B: 70/30 mixed     & 359 & 3,730 & 14,821 & 10.4$\times$ & 41.2$\times$ \\
+C: 30/70 mixed     & 237 & 2,255 & 6,168  & 9.5$\times$  & 26.0$\times$ \\
+D: sequential read & 364 & 1,971 & 6,192  & 5.4$\times$  & 17.0$\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Scaling of total IOPS with queue depth.}
+\label{tab:scaling}
+\end{table}
+
+Figures~\ref{fig:iops} to~\ref{fig:latency} plot the same data against queue
+depth. Both axes are logarithmic and error bars show one standard deviation over
+the 3 runs.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_iops.png}
+\caption{Total IOPS (reads plus writes) against queue depth.}
+\label{fig:iops}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_bandwidth.png}
+\caption{Total bandwidth against queue depth.}
+\label{fig:bandwidth}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_latency.png}
+\caption{Average latency (left) and P99 latency (right) against queue depth.
+Solid lines are reads and dashed lines are writes.}
+\label{fig:latency}
+\end{figure}
+
+% ===============================================================
+\section{Analysis}
+
+\subsection{Random read versus sequential read}
+
+Random read wins on IOPS and sequential read wins on bandwidth. At queue depth
+32, case A delivered 5.4 times the IOPS of case D (33,674 against 6,192). Case D
+delivered 11.8 times the bandwidth (1,548 against 131.5~MiB/s).
+
+The reason is cost per request. At depth 1, a 256~KiB read took 2.75~ms and a
+4~KiB read took 1.68~ms. The larger request moves 64 times more data for only 1.6
+times the time, so fixed per-request overhead dominates on this disk.
+
+For PostgreSQL this means index lookups are limited by IOPS, while table scans
+and backups are limited by bandwidth. Quoting one number without the block size
+would be misleading.
+
+\subsection{Effect of queue depth on IOPS and latency}
+
+IOPS rose with queue depth in every case, but latency behaved differently by
+workload.
+
+\begin{itemize}
+  \item \textbf{Random reads (A):} average latency fell from 1.68~ms at depth 1
+        to 0.95~ms at depth 32. A likely explanation is a fixed cost in the
+        virtual disk path that is shared when requests overlap.
+  \item \textbf{Sequential reads (D):} average latency rose from 2.75~ms to
+        5.17~ms, and P99 from 8.9~ms to 16.1~ms.
+  \item \textbf{Writes (B and C):} average latency stayed near 4 to 5~ms up to
+        depth 8. At depth 32 it rose to 6.86~ms in case C, with P99 tripling from
+        10.8~ms to 32.5~ms.
+\end{itemize}
+
+\subsection{Does higher queue depth always help?}
+
+No. Higher depth always raised throughput here, but with diminishing returns and
+worse tail latency for writes and large reads.
+
+Table~\ref{tab:scaling} shows the pattern. Case A scaled 55.4 times at depth 32
+and showed no flattening in the tested range. Case C gained only 2.7 times going
+from depth 8 to 32, for 4 times the depth. Case D gained 3.1 times over the same
+step while its latency grew.
+
+Scaling therefore starts to flatten between depths 8 and 32 for the write-heavy
+and sequential cases. The saturation point for small random reads lies above
+depth 32. The better-than-linear gain from depth 1 to 8 should be read with
+caution, because depth 1 runs varied by about 20\% between repetitions.
+
+\subsection{Effect of the read/write ratio}
+
+Adding writes reduced total throughput sharply. At depth 32, total IOPS fell from
+33,674 with 100\% reads (A) to 14,821 with 70\% reads (B), which is 44\% of
+case A.
+
+Writes are the cause. Average write latency was 4.2 to 4.9~ms in case B, against
+1.1 to 1.9~ms for reads in the same runs. Slow writes hold queue slots, so reads
+also drop: case B completed 10,368 read IOPS, well below 70\% of case A's figure.
+
+Case C, at 30\% reads, fell further to 6,168 total IOPS. This comparison is not
+clean, because case C also doubles the block size to 8~KiB. In bandwidth terms
+the two are closer: 48.2~MiB/s for C against 57.9~MiB/s for B.
+
+\subsection{Highest P99 latency}
+
+The highest P99 was 32.5~ms, for writes in case C at depth 32. It was also the
+least stable figure, with a standard deviation of 14.8~ms across the three runs.
+
+Possible explanations, none of which this experiment can separate:
+
+\begin{itemize}
+  \item It combines the three conditions that raised latency elsewhere: mostly
+        writes, larger blocks and the deepest queue.
+  \item Writes to a virtual disk may be acknowledged only after the backend
+        storage has stored them safely, which costs more than a read.
+  \item The filesystem was 96\% full, which can make ext4 block allocation and
+        placement less efficient.
+  \item The host is shared, so other virtual machines can delay individual
+        requests.
+\end{itemize}
+
+Among read-only workloads, case D at depth 32 had the highest P99, at 16.1~ms.
+
+\subsection{Limitations of a virtualized environment}
+
+The tests ran in a KVM virtual machine, not WSL, but the same class of limitation
+applies.
+
+\begin{itemize}
+  \item \textbf{Unknown physical device:} the guest sees a virtio disk
+        (\code{/dev/vda}). Whether it is backed by an SSD, a disk array or
+        network storage is not visible.
+  \item \textbf{Host caching:} \code{direct=1} bypasses only the guest page cache.
+        The hypervisor may still cache, so some reads may never reach a physical
+        device.
+  \item \textbf{Noisy neighbours:} other virtual machines share the host. This is
+        the likely source of the 20\% run-to-run variation at depth 1.
+  \item \textbf{Extra layers:} each request crosses the guest block layer, virtio
+        and the host storage stack, which adds latency. The 1.68~ms random read
+        at depth 1 is far slower than a local NVMe drive would give.
+  \item \textbf{Possible throttling:} a provider may cap IOPS or bandwidth per
+        virtual disk, which would shape the scaling curves.
+\end{itemize}
+
+WSL~2 has the same structure: Linux runs in a lightweight virtual machine whose
+disk is a virtual disk file on the Windows drive. Paths under \code{/mnt/c} cross
+a further file-sharing layer and are slower again.
+
+% ===============================================================
+\section{Why this is only an approximation of PostgreSQL}
+
+FIO generates synthetic storage I/O; it does not run SQL or reproduce PostgreSQL
+internals. The results describe what the storage path can deliver, not how
+PostgreSQL would perform on it.
+
+\begin{itemize}
+  \item \textbf{No database logic:} there is no query planner, locking, MVCC,
+        vacuum or connection handling.
+  \item \textbf{Caching:} PostgreSQL uses buffered I/O with
+        \code{shared\_buffers} and the OS page cache, so many real reads never
+        reach the disk. With \code{direct=1}, every FIO request does.
+  \item \textbf{Block size:} cases A and B use 4~KiB requests, but PostgreSQL
+        reads and writes 8~KiB pages.
+  \item \textbf{WAL not modelled:} every commit appends to the WAL and flushes
+        it. None of the four cases includes sequential writes with \code{fsync},
+        which often limits real transaction rates.
+  \item \textbf{Access skew:} FIO picks offsets uniformly at random. Real
+        workloads concentrate on a small set of hot rows.
+  \item \textbf{Working set:} a 1~GiB file is far smaller than a production
+        database and than this machine's 125~GiB of RAM.
+  \item \textbf{Concurrency model:} one FIO job with an asynchronous queue is not
+        the same as many backends each doing synchronous I/O.
+\end{itemize}
+
+% ===============================================================
+\section{Reproducibility}
+
+The submission contains everything needed to repeat the runs on a Linux machine
+with fio 3.36 or later.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{File or folder} & \textbf{Contents} \\
+\midrule
+\code{run\_all.sh}       & Generates the 12 job files and runs each 3 times with JSON output \\
+\code{jobs/}             & The 12 \code{.fio} job files, one per case and queue depth \\
+\code{results/}          & The 36 raw JSON outputs \\
+\code{parse\_results.py} & Computes mean and standard deviation, writes \code{results.csv} \\
+\code{results.csv}       & Summary used for Tables~\ref{tab:results} and~\ref{tab:scaling} \\
+\code{plot\_results.py}  & Draws Figures~\ref{fig:iops} to~\ref{fig:latency} from \code{results.csv} \\
+\code{environment.txt}   & FIO version, kernel, OS, CPU, memory and filesystem at run time \\
+\code{README.md}         & Run instructions \\
+\bottomrule
+\end{tabularx}
+\caption{Submitted files.}
+\end{table}
+
+Commands used:
+
+\begin{lstlisting}
+sudo apt install fio -y
+bash run_all.sh
+python3 parse_results.py
+python3 plot_results.py
+\end{lstlisting}
+
+A single run can be repeated with, for example:
+
+\begin{lstlisting}
+fio jobs/caseA_qd32.fio --output=caseA_qd32.json --output-format=json
+\end{lstlisting}
+
+\vspace{1em}
+\hrule
+\vspace{0.5em}
+\textit{Note: AI assistance was used in the creation of this documentation.}
+
+\end{document}

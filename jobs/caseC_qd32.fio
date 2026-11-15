@@ -1,0 +1,17 @@
+[global]
+ioengine=libaio
+direct=1
+size=1g
+runtime=45
+time_based=1
+ramp_time=5
+group_reporting=1
+filename=/home/student/fio-lab/db-test.bin
+percentile_list=50:95:99
+
+[caseC-qd32]
+rw=randrw
+bs=8k
+rwmixread=30
+iodepth=32
+numjobs=1
