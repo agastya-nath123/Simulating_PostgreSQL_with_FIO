@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CS559 Lab 10 - FIO database workload simulation (PostgreSQL-style profiles)
+# CSL559 Lab 10 - FIO database workload simulation (PostgreSQL-style profiles)
 # Generates one .fio job file per case/queue depth, runs each 3 times,
 # and saves JSON output. Total time: 36 runs x ~50 s = ~30 minutes.
 set -euo pipefail
