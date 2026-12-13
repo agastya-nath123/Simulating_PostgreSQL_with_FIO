@@ -1,6 +1,6 @@
 # CSL559 Lab 10: Simulating PostgreSQL Storage Workloads with FIO
 
-Database studied: **PostgreSQL 16** (reference design; FIO approximates its storage I/O patterns, PostgreSQL itself is not run).
+Databas studied: **PostgreSQL 16** (reference design; FIO approximates its storage I/O patterns, PostgreSQL itself is not run).
 
 ## Contents
 
